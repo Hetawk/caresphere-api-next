@@ -7,6 +7,9 @@ First, run the development server:
 ```bash
 npm run dev
 # or
+
+![Preview of caresphere-api-next](docs/preview.webp)
+
 yarn dev
 # or
 pnpm dev
