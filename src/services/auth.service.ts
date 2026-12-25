@@ -16,7 +16,8 @@ import {
   ConflictError,
   ValidationError,
 } from "@/lib/errors";
-import { UserRole, UserStatus } from "@prisma/client";
+import { User, UserRole, UserStatus } from "@prisma/client";
+import { effectiveRole } from "@/lib/roles";
 import { config } from "@/lib/config";
 import { transactionalEmail } from "@/services/email/transactional.service";
 
@@ -123,6 +124,16 @@ export async function completeRegistration(payload: {
   const normalizedEmail = payload.email.toLowerCase();
   const passwordHash = await hashPassword(payload.password);
 
+  // Self-registration always starts at the lowest role. Higher roles come from
+  // organisation membership. The platform owner keeps their role on re-register.
+  const existing = await prisma.user.findUnique({
+    where: { email: normalizedEmail },
+  });
+  const role =
+    existing?.role === UserRole.KINGDOM_SUPER_ADMIN
+      ? existing.role
+      : UserRole.MEMBER;
+
   // Upsert — replace any temp "UNVERIFIED" row or create fresh
   const user = await prisma.user.upsert({
     where: { email: normalizedEmail },
@@ -135,7 +146,7 @@ export async function completeRegistration(payload: {
       displayName: payload.displayName,
       emailVerified: true,
       status: UserStatus.ACTIVE,
-      role: UserRole.ADMIN,
+      role,
     },
     update: {
       passwordHash,
@@ -145,7 +156,7 @@ export async function completeRegistration(payload: {
       displayName: payload.displayName,
       emailVerified: true,
       status: UserStatus.ACTIVE,
-      role: UserRole.ADMIN,
+      role,
     },
   });
 
@@ -178,7 +189,7 @@ export async function createUser(payload: {
       firstName: payload.firstName,
       lastName: payload.lastName,
       displayName: payload.displayName,
-      role: payload.role ?? UserRole.ADMIN,
+      role: payload.role ?? UserRole.MEMBER,
       emailVerified: false,
     },
   });
@@ -204,6 +215,18 @@ export async function authenticateUser(email: string, password: string) {
   });
 
   return user;
+}
+
+/** The user as returned to clients: no secrets, role for the active org. */
+export async function toSessionUser(user: User) {
+  const {
+    passwordHash: _passwordHash,
+    resetTokenHash: _resetTokenHash,
+    resetTokenExpires: _resetTokenExpires,
+    verificationTokenHash: _verificationTokenHash,
+    ...safe
+  } = user;
+  return { ...safe, role: await effectiveRole(user) };
 }
 
 export function issueTokens(user: {

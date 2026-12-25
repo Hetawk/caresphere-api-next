@@ -2,7 +2,12 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
-import { NotFoundError, AuthorizationError } from "@/lib/errors";
+import {
+  NotFoundError,
+  AuthorizationError,
+  ValidationError,
+} from "@/lib/errors";
+import { effectiveRole, setMembershipRole } from "@/lib/roles";
 import { requireRoles } from "@/lib/request";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/auth";
@@ -20,11 +25,16 @@ const updateSchema = z.object({
 
 type RouteParams = { params: Promise<{ id: string }> };
 
-/** Shared guard: actor must be in same org, target must not be KINGDOM_SUPER_ADMIN */
+/**
+ * Shared guard: the target must be in the actor's organisation and must not
+ * outrank the actor. When the change affects the whole account (login, status,
+ * deletion), the target must not belong to any other organisation either, or
+ * it would give the actor access to that one.
+ */
 async function resolveTarget(
-  actorId: string,
-  actorOrgId: string | null,
+  actor: { id: string; role: UserRole; organizationId: string | null },
   targetId: string,
+  affectsAccount: boolean,
 ) {
   const target = await prisma.user.findUnique({ where: { id: targetId } });
   if (!target) throw new NotFoundError("User");
@@ -34,9 +44,33 @@ async function resolveTarget(
     throw new AuthorizationError("This account cannot be modified.");
 
   // Target must belong to the same organisation
-  if (target.organizationId !== actorOrgId)
+  if (!actor.organizationId || target.organizationId !== actor.organizationId)
     throw new AuthorizationError(
       "You can only manage users within your organisation.",
+    );
+
+  if (actor.role === UserRole.KINGDOM_SUPER_ADMIN || actor.id === target.id)
+    return target;
+
+  if (
+    actor.role !== UserRole.SUPER_ADMIN &&
+    (await effectiveRole(target)) === UserRole.SUPER_ADMIN
+  )
+    throw new AuthorizationError(
+      "Only a SUPER_ADMIN can modify a SUPER_ADMIN account.",
+    );
+
+  if (!affectsAccount) return target;
+
+  const elsewhere = await prisma.organizationUser.count({
+    where: {
+      userId: target.id,
+      organizationId: { not: actor.organizationId },
+    },
+  });
+  if (elsewhere > 0)
+    throw new AuthorizationError(
+      "This user also belongs to another organisation; their sign-in and status cannot be changed here.",
     );
 
   return target;
@@ -47,11 +81,15 @@ export const PUT = withErrorHandling(
     const { id } = await ctx.params;
     const actor = await requireRoles(req, UserRole.SUPER_ADMIN, UserRole.ADMIN);
 
-    await resolveTarget(actor.id, actor.organizationId ?? null, id);
-
     const { password, role, ...rest } = validate(
       updateSchema,
       await req.json(),
+    );
+
+    await resolveTarget(
+      actor,
+      id,
+      Boolean(password || rest.email || rest.status),
     );
 
     // Prevent escalating anyone to KINGDOM_SUPER_ADMIN
@@ -67,6 +105,21 @@ export const PUT = withErrorHandling(
     const updates: Record<string, unknown> = { ...rest };
     if (role) updates.role = role;
     if (password) updates.passwordHash = await hashPassword(password);
+
+    if (role) {
+      const owned = await prisma.organizationUser.findFirst({
+        where: {
+          userId: id,
+          organizationId: actor.organizationId!,
+          isOwner: true,
+        },
+      });
+      if (owned && role !== UserRole.SUPER_ADMIN)
+        throw new ValidationError({
+          role: "The organisation owner's role cannot be changed.",
+        });
+      await setMembershipRole(id, actor.organizationId!, role);
+    }
 
     const updated = await prisma.user.update({
       where: { id },
@@ -93,7 +146,7 @@ export const DELETE = withErrorHandling(
     const { id } = await ctx.params;
     const actor = await requireRoles(req, UserRole.SUPER_ADMIN);
 
-    await resolveTarget(actor.id, actor.organizationId ?? null, id);
+    await resolveTarget(actor, id, true);
 
     await prisma.user.delete({ where: { id } });
 

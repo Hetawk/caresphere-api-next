@@ -8,7 +8,11 @@ import {
   passwordSchema,
   verifyCodeSchema,
 } from "@/lib/validate";
-import { completeRegistration, issueTokens } from "@/services/auth.service";
+import {
+  completeRegistration,
+  issueTokens,
+  toSessionUser,
+} from "@/services/auth.service";
 
 const schema = z.object({
   email: emailSchema,
@@ -21,7 +25,8 @@ const schema = z.object({
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
   const data = validate(schema, await req.json());
-  const user = await completeRegistration(data);
-  const tokens = await issueTokens(user);
+  const account = await completeRegistration(data);
+  const user = await toSessionUser(account);
+  const tokens = issueTokens(user);
   return successResponse({ user, ...tokens }, { status: 201 });
 });

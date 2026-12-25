@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { verifyToken, JwtPayload } from "@/lib/auth";
 import { AuthenticationError, AuthorizationError } from "@/lib/errors";
 import { UserRole } from "@prisma/client";
+import { effectiveRole } from "@/lib/roles";
 
 export async function getRequestUser(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -33,7 +34,7 @@ export async function getRequestUser(req: NextRequest) {
     throw new AuthenticationError("User account is not active");
   }
 
-  return user;
+  return { ...user, role: await effectiveRole(user) };
 }
 
 /**

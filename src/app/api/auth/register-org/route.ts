@@ -9,12 +9,17 @@ import {
   verifyCodeSchema,
   orgCodeSchema,
 } from "@/lib/validate";
-import { completeRegistration, issueTokens } from "@/services/auth.service";
+import {
+  completeRegistration,
+  issueTokens,
+  toSessionUser,
+} from "@/services/auth.service";
 import {
   createOrganization,
   joinOrganization,
 } from "@/services/organization.service";
 import { ValidationError } from "@/lib/errors";
+import { prisma } from "@/lib/prisma";
 
 const schema = z.object({
   email: emailSchema,
@@ -48,18 +53,22 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
     throw new ValidationError("organizationCode: required when joining an org");
   }
 
-  const user = await completeRegistration(userData);
+  const account = await completeRegistration(userData);
 
   let organization;
   if (organizationAction === "create") {
     organization = await createOrganization(
       { name: organizationName! },
-      user.id,
+      account.id,
     );
   } else {
-    organization = await joinOrganization(organizationCode!, user.id);
+    organization = await joinOrganization(organizationCode!, account.id);
   }
 
-  const tokens = await issueTokens(user);
+  // Re-read: creating or joining the organisation changed the account.
+  const user = await toSessionUser(
+    await prisma.user.findUniqueOrThrow({ where: { id: account.id } }),
+  );
+  const tokens = issueTokens(user);
   return successResponse({ user, organization, ...tokens }, { status: 201 });
 });

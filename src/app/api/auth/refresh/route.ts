@@ -4,7 +4,7 @@ import { successResponse } from "@/lib/responses";
 import { AuthenticationError } from "@/lib/errors";
 import { verifyToken } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { issueTokens } from "@/services/auth.service";
+import { issueTokens, toSessionUser } from "@/services/auth.service";
 import { z } from "zod";
 import { validate } from "@/lib/validate";
 
@@ -21,5 +21,5 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   if (!user || user.status !== "ACTIVE")
     throw new AuthenticationError("User not found or inactive");
 
-  return successResponse(issueTokens(user));
+  return successResponse(issueTokens(await toSessionUser(user)));
 });

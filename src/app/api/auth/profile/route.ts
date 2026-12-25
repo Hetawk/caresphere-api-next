@@ -36,5 +36,6 @@ export const PATCH = withErrorHandling(async (req: NextRequest) => {
     },
   });
 
-  return successResponse(updated);
+  // `user.role` is the role in the active organisation.
+  return successResponse({ ...updated, role: user.role });
 });

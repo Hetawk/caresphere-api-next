@@ -10,6 +10,7 @@ import { requireRoles } from "@/lib/request";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/auth";
 import { UserRole } from "@prisma/client";
+import { roleFromMembership } from "@/lib/roles";
 import { parsePaginationParams, paginationMeta } from "@/lib/pagination";
 
 export const GET = withErrorHandling(async (req: NextRequest) => {
@@ -41,6 +42,8 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
         lastLoginAt: true,
         organizationMemberships: {
           select: {
+            isOwner: true,
+            isActive: true,
             organization: { select: { id: true, name: true } },
             role: { select: { name: true } },
           },
@@ -53,7 +56,18 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     prisma.user.count({ where }),
   ]);
 
-  return successResponse(users, {
+  // Show the role each user actually holds in this organisation.
+  const rows = users.map((user) => ({
+    ...user,
+    role: roleFromMembership(
+      user.role,
+      user.organizationMemberships.find(
+        (m) => m.organization.id === actor.organizationId,
+      ),
+    ),
+  }));
+
+  return successResponse(rows, {
     metadata: paginationMeta(total, page, limit),
   });
 });

@@ -96,10 +96,19 @@ export async function createOrganization(
     },
   });
 
-  // Update user's organizationId
+  // Update user's organizationId. The platform owner keeps their role.
+  const creator = await prisma.user.findUniqueOrThrow({
+    where: { id: creatorId },
+  });
   await prisma.user.update({
     where: { id: creatorId },
-    data: { organizationId: org.id, role: UserRole.SUPER_ADMIN },
+    data: {
+      organizationId: org.id,
+      role:
+        creator.role === UserRole.KINGDOM_SUPER_ADMIN
+          ? creator.role
+          : UserRole.SUPER_ADMIN,
+    },
   });
 
   return prisma.organization.findUniqueOrThrow({ where: { id: org.id } });

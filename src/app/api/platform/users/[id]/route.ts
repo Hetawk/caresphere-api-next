@@ -9,6 +9,7 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import { requireKingdomAdmin } from "@/lib/request";
 import { prisma } from "@/lib/prisma";
 import { UserRole, UserStatus } from "@prisma/client";
+import { setMembershipRole } from "@/lib/roles";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -133,6 +134,11 @@ export const PATCH = withErrorHandling(async (req: NextRequest, ctx: Ctx) => {
       });
     }
   }
+
+  // Roles are read from the membership, so record the grant there too.
+  const activeOrgId = updated.organizationId;
+  if (role !== undefined && activeOrgId)
+    await setMembershipRole(id, activeOrgId, role);
 
   return successResponse(updated);
 });
