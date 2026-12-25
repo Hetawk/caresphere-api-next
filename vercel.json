@@ -6,7 +6,7 @@
         },
         {
             "path": "/api/messages/dispatch",
-            "schedule": "* * * * *"
+            "schedule": "0 9 * * *"
         }
     ]
 }
