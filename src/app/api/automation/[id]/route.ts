@@ -54,9 +54,10 @@ function normalizeUpdatePayload(body: z.infer<typeof updateSchema>) {
 type RouteParams = { params: Promise<{ id: string }> };
 
 export const GET = withErrorHandling(
-  async (_req: NextRequest, ctx: RouteParams) => {
+  async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    const rule = await getRule(id);
+    const user = await getRequestUser(req);
+    const rule = await getRule(user.id, id);
     return successResponse(rule);
   },
 );
@@ -64,9 +65,9 @@ export const GET = withErrorHandling(
 export const PUT = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
+    const user = await getRequestUser(req);
     const body = validate(updateSchema, await req.json());
-    const rule = await updateRule(id, normalizeUpdatePayload(body));
+    const rule = await updateRule(user.id, id, normalizeUpdatePayload(body));
     return successResponse(rule);
   },
 );
@@ -74,9 +75,9 @@ export const PUT = withErrorHandling(
 export const PATCH = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
+    const user = await getRequestUser(req);
     const body = validate(updateSchema, await req.json());
-    const rule = await updateRule(id, normalizeUpdatePayload(body));
+    const rule = await updateRule(user.id, id, normalizeUpdatePayload(body));
     return successResponse(rule);
   },
 );
@@ -84,8 +85,8 @@ export const PATCH = withErrorHandling(
 export const DELETE = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
-    await deleteRule(id);
+    const user = await getRequestUser(req);
+    await deleteRule(user.id, id);
     return successResponse({ message: "Automation rule deleted" });
   },
 );

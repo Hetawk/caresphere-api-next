@@ -3,7 +3,7 @@ import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
 import { ValidationError } from "@/lib/errors";
-import { getRequestUser } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import {
   getEntityFields,
   updateEntityFieldValues,
@@ -17,8 +17,12 @@ type RouteParams = {
 export const GET = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { type, id } = await ctx.params;
-    await getRequestUser(req);
-    const fields = await getEntityFields(type as EntityType, id);
+    const { organizationId } = await requireOrgUser(req);
+    const fields = await getEntityFields(
+      organizationId,
+      type as EntityType,
+      id,
+    );
     return successResponse(fields);
   },
 );
@@ -26,7 +30,7 @@ export const GET = withErrorHandling(
 export const PUT = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { type, id } = await ctx.params;
-    await getRequestUser(req);
+    const { organizationId } = await requireOrgUser(req);
     const body = await req.json();
 
     if (typeof body !== "object" || body === null) {
@@ -34,6 +38,7 @@ export const PUT = withErrorHandling(
     }
 
     const results = await updateEntityFieldValues(
+      organizationId,
       type as EntityType,
       id,
       body as Record<string, string | null>,

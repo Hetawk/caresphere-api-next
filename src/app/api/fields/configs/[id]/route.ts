@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
-import { requireRoles } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import {
   getFieldConfiguration,
   updateFieldConfiguration,
@@ -28,8 +28,12 @@ type RouteParams = { params: Promise<{ id: string }> };
 export const GET = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await requireRoles(req, UserRole.SUPER_ADMIN, UserRole.ADMIN);
-    const cfg = await getFieldConfiguration(id);
+    const { organizationId } = await requireOrgUser(
+      req,
+      UserRole.SUPER_ADMIN,
+      UserRole.ADMIN,
+    );
+    const cfg = await getFieldConfiguration(organizationId, id);
     return successResponse(cfg);
   },
 );
@@ -37,10 +41,14 @@ export const GET = withErrorHandling(
 export const PUT = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await requireRoles(req, UserRole.SUPER_ADMIN, UserRole.ADMIN);
+    const { organizationId } = await requireOrgUser(
+      req,
+      UserRole.SUPER_ADMIN,
+      UserRole.ADMIN,
+    );
     const data = validate(updateSchema, await req.json());
 
-    const cfg = await updateFieldConfiguration(id, data);
+    const cfg = await updateFieldConfiguration(organizationId, id, data);
     return successResponse(cfg);
   },
 );
@@ -48,8 +56,12 @@ export const PUT = withErrorHandling(
 export const DELETE = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await requireRoles(req, UserRole.SUPER_ADMIN, UserRole.ADMIN);
-    await deleteFieldConfiguration(id);
+    const { organizationId } = await requireOrgUser(
+      req,
+      UserRole.SUPER_ADMIN,
+      UserRole.ADMIN,
+    );
+    await deleteFieldConfiguration(organizationId, id);
     return successResponse({ message: "Field configuration deleted" });
   },
 );

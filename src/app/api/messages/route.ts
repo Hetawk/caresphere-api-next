@@ -3,10 +3,9 @@ import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
 import { validate } from "@/lib/validate";
-import { getRequestUser } from "@/lib/request";
+import { getRequestUser, requireOrgUser } from "@/lib/request";
 import { parsePaginationParams, paginationMeta } from "@/lib/pagination";
 import { listMessages, createMessage } from "@/services/message.service";
-import { getUserOrganization } from "@/services/organization.service";
 import { MessageStatus, MessageType } from "@prisma/client";
 
 const createSchema = z.object({
@@ -33,7 +32,7 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
   const status = sp.get("status") as MessageStatus | null;
   const type = sp.get("type") as MessageType | null;
 
-  // Scope messages to the caller's org via createdBy filter for now
+  // Messages carry no organisation: each user sees their own
   const { items, total } = await listMessages({
     page,
     limit,
@@ -46,11 +45,10 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
 });
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const currentUser = await getRequestUser(req);
-  const org = await getUserOrganization(currentUser.id);
+  const currentUser = await requireOrgUser(req);
   const body = validate(createSchema, await req.json());
   const message = await createMessage(
-    { ...body, organizationId: org?.id },
+    { ...body, organizationId: currentUser.organizationId },
     currentUser.id,
   );
   return successResponse(message, { status: 201 });

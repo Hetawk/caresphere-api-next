@@ -9,9 +9,9 @@ type RouteParams = { params: Promise<{ id: string }> };
 export const POST = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
+    const user = await getRequestUser(req);
     const body = await req.json().catch(() => ({}));
-    const log = await executeRule(id, body?.triggerData);
+    const log = await executeRule(user.id, id, body?.triggerData);
     return successResponse(log);
   },
 );

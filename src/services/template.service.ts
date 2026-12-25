@@ -183,7 +183,18 @@ export async function listTemplates(opts: {
   return { items, total };
 }
 
-export async function getTemplate(id: string) {
+/** Who is changing a template. */
+export interface TemplateActor {
+  userId: string;
+  organizationId?: string;
+  isPlatformOwner: boolean;
+}
+
+/**
+ * A template the organisation may read: its own, or a system default.
+ * Without the organisation columns every template is shared.
+ */
+export async function getTemplate(id: string, organizationId?: string) {
   const support = await getTemplateSchemaSupport();
   if (!support.hasOrganizationId || !support.hasSystemTemplate) {
     const rows = await prisma.$queryRaw<LegacyTemplateRow[]>`
@@ -211,7 +222,15 @@ export async function getTemplate(id: string) {
     return mapLegacyTemplate(row);
   }
 
-  const t = await prisma.template.findUnique({ where: { id } });
+  const t = await prisma.template.findFirst({
+    where: {
+      id,
+      OR: [
+        { organizationId: null, isSystemTemplate: true },
+        ...(organizationId ? [{ organizationId }] : []),
+      ],
+    },
+  });
   if (!t) throw new NotFoundError("Template");
   return t;
 }
@@ -357,12 +376,13 @@ export async function updateTemplate(
     tags?: string[];
     isActive?: boolean;
   },
-  actor: { userId: string; organizationId?: string } = { userId: "system" },
+  actor: TemplateActor,
 ): Promise<UpdateTemplateResult> {
   const support = await getTemplateSchemaSupport();
 
   if (!support.hasOrganizationId || !support.hasSystemTemplate) {
     const template = await getTemplate(id);
+    assertOwnsShared(template.createdBy, actor);
     const { tags: _legacyTags, variables, ...rest } = data;
     const variablesStr = Array.isArray(variables)
       ? JSON.stringify(variables)
@@ -415,7 +435,7 @@ export async function updateTemplate(
     };
   }
 
-  const template = await getTemplate(id);
+  const template = await getTemplate(id, actor.organizationId);
   const { tags: _tags, variables, ...rest } = data;
   const variablesStr = Array.isArray(variables)
     ? JSON.stringify(variables)
@@ -424,7 +444,11 @@ export async function updateTemplate(
   // System template + org user --> fork a copy for this org only
   if (template.organizationId === null && template.isSystemTemplate) {
     if (!actor.organizationId) {
-      // Super-admin editing a system template directly
+      if (!actor.isPlatformOwner) {
+        throw new AuthorizationError(
+          "Only the platform owner can edit a system template.",
+        );
+      }
       const updated = await prisma.template.update({
         where: { id },
         data: { ...rest, variables: variablesStr },
@@ -440,24 +464,7 @@ export async function updateTemplate(
     return { template: forked, forked: true };
   }
 
-  // Org-owned template -- enforce org boundary
-  if (template.organizationId !== null) {
-    if (
-      actor.organizationId &&
-      template.organizationId !== actor.organizationId
-    ) {
-      throw new AuthorizationError(
-        "You can only edit templates that belong to your organization.",
-      );
-    }
-    const updated = await prisma.template.update({
-      where: { id },
-      data: { ...rest, variables: variablesStr },
-    });
-    return { template: updated, forked: false };
-  }
-
-  // Fallback
+  // Org-owned: getTemplate has already checked it is the actor's organisation.
   const updated = await prisma.template.update({
     where: { id },
     data: { ...rest, variables: variablesStr },
@@ -465,13 +472,12 @@ export async function updateTemplate(
   return { template: updated, forked: false };
 }
 
-export async function deleteTemplate(
-  id: string,
-  actor?: { organizationId?: string },
-) {
+export async function deleteTemplate(id: string, actor: TemplateActor) {
   const support = await getTemplateSchemaSupport();
 
   if (!support.hasOrganizationId || !support.hasSystemTemplate) {
+    const template = await getTemplate(id);
+    assertOwnsShared(template.createdBy, actor);
     await prisma.$executeRaw`
       UPDATE "templates"
       SET "is_active" = false, "updated_at" = NOW()
@@ -480,20 +486,19 @@ export async function deleteTemplate(
     return { id, isActive: false };
   }
 
-  const template = await getTemplate(id);
-
-  if (actor?.organizationId) {
-    if (template.organizationId === null) {
-      throw new AuthorizationError(
-        "System templates cannot be deleted — they belong to the entire platform.",
-      );
-    }
-    if (template.organizationId !== actor.organizationId) {
-      throw new AuthorizationError(
-        "You can only delete templates that belong to your organization.",
-      );
-    }
+  const template = await getTemplate(id, actor.organizationId);
+  if (template.organizationId === null && !actor.isPlatformOwner) {
+    throw new AuthorizationError(
+      "System templates cannot be deleted — they belong to the entire platform.",
+    );
   }
 
   return prisma.template.update({ where: { id }, data: { isActive: false } });
+}
+
+/** Shared (no organisation column) templates: creator or platform owner only. */
+function assertOwnsShared(createdBy: string, actor: TemplateActor) {
+  if (createdBy !== actor.userId && !actor.isPlatformOwner) {
+    throw new AuthorizationError("Only the creator can change this template.");
+  }
 }

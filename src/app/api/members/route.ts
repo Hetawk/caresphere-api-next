@@ -3,10 +3,9 @@ import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
 import { validate } from "@/lib/validate";
-import { getRequestUser } from "@/lib/request";
+import { getRequestUser, requireOrgUser } from "@/lib/request";
 import { parsePaginationParams, paginationMeta } from "@/lib/pagination";
 import { listMembers, createMember } from "@/services/member.service";
-import { getUserOrganization } from "@/services/organization.service";
 import { MemberStatus } from "@prisma/client";
 
 const createSchema = z.object({
@@ -39,7 +38,6 @@ const createSchema = z.object({
 
 export const GET = withErrorHandling(async (req: NextRequest) => {
   const currentUser = await getRequestUser(req);
-  const org = await getUserOrganization(currentUser.id);
   const { page, limit } = parsePaginationParams(req.nextUrl.searchParams);
   const search = req.nextUrl.searchParams.get("search") ?? undefined;
   const statusParam = req.nextUrl.searchParams.get(
@@ -51,18 +49,18 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
     limit,
     status: statusParam ?? undefined,
     search,
-    organizationId: org?.id,
+    organizationId: currentUser.organizationId,
   });
 
   return successResponse({ items, ...paginationMeta(total, page, limit) });
 });
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const currentUser = await getRequestUser(req);
-  const org = await getUserOrganization(currentUser.id);
+  const currentUser = await requireOrgUser(req);
   const member = await createMember(
     validate(createSchema, await req.json()),
-    org?.id,
+    currentUser.id,
+    currentUser.organizationId,
   );
   return successResponse(member, { status: 201 });
 });

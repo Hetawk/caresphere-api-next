@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
-import { getRequestUser } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import {
   updateSenderProfile,
   deleteSenderProfile,
@@ -21,10 +21,10 @@ type RouteParams = { params: Promise<{ id: string }> };
 export const PUT = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
+    const { organizationId } = await requireOrgUser(req);
     const data = validate(updateSchema, await req.json());
 
-    const profile = await updateSenderProfile(id, data);
+    const profile = await updateSenderProfile(organizationId, id, data);
     return successResponse(profile);
   },
 );
@@ -32,8 +32,8 @@ export const PUT = withErrorHandling(
 export const DELETE = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
-    await deleteSenderProfile(id);
+    const { organizationId } = await requireOrgUser(req);
+    await deleteSenderProfile(organizationId, id);
     return successResponse({ message: "Sender profile deleted" });
   },
 );

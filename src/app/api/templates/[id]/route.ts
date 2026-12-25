@@ -9,7 +9,7 @@ import {
   updateTemplate,
   deleteTemplate,
 } from "@/services/template.service";
-import { TemplateType } from "@prisma/client";
+import { TemplateType, UserRole } from "@prisma/client";
 
 const updateSchema = z.object({
   name: z.string().optional(),
@@ -23,10 +23,19 @@ const updateSchema = z.object({
 
 type RouteParams = { params: Promise<{ id: string }> };
 
+function toActor(user: Awaited<ReturnType<typeof getRequestUser>>) {
+  return {
+    userId: user.id,
+    organizationId: user.organizationId ?? undefined,
+    isPlatformOwner: user.role === UserRole.KINGDOM_SUPER_ADMIN,
+  };
+}
+
 export const GET = withErrorHandling(
-  async (_req: NextRequest, ctx: RouteParams) => {
+  async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    const template = await getTemplate(id);
+    const user = await getRequestUser(req);
+    const template = await getTemplate(id, user.organizationId ?? undefined);
     return successResponse(template);
   },
 );
@@ -36,10 +45,11 @@ export const PUT = withErrorHandling(
     const { id } = await ctx.params;
     const currentUser = await getRequestUser(req);
     const body = validate(updateSchema, await req.json());
-    const { template, forked } = await updateTemplate(id, body, {
-      userId: currentUser.id,
-      organizationId: currentUser.organizationId ?? undefined,
-    });
+    const { template, forked } = await updateTemplate(
+      id,
+      body,
+      toActor(currentUser),
+    );
     // If the system template was forked, return 201 with the new org-copy
     return successResponse(
       { ...template, _forked: forked },
@@ -53,10 +63,11 @@ export const PATCH = withErrorHandling(
     const { id } = await ctx.params;
     const currentUser = await getRequestUser(req);
     const body = validate(updateSchema, await req.json());
-    const { template, forked } = await updateTemplate(id, body, {
-      userId: currentUser.id,
-      organizationId: currentUser.organizationId ?? undefined,
-    });
+    const { template, forked } = await updateTemplate(
+      id,
+      body,
+      toActor(currentUser),
+    );
     // If forked: 201 with new ID so the client can update its local state
     return successResponse(
       { ...template, _forked: forked },
@@ -69,9 +80,7 @@ export const DELETE = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
     const currentUser = await getRequestUser(req);
-    await deleteTemplate(id, {
-      organizationId: currentUser.organizationId ?? undefined,
-    });
+    await deleteTemplate(id, toActor(currentUser));
     return successResponse({ message: "Template deleted" });
   },
 );

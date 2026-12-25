@@ -38,14 +38,6 @@ export interface MemberCreateInput {
   consentGiven?: boolean;
 }
 
-export interface MemberSearchInput {
-  query?: string;
-  status?: MemberStatus;
-  tags?: string[];
-  page?: number;
-  limit?: number;
-}
-
 // ─── Service ─────────────────────────────────────────────────────────────────
 
 export async function listMembers(opts: {
@@ -53,10 +45,12 @@ export async function listMembers(opts: {
   limit: number;
   status?: MemberStatus;
   search?: string;
-  organizationId?: string;
+  /** null = caller has no organisation, which matches nothing. */
+  organizationId: string | null;
 }) {
-  const where: Prisma.MemberWhereInput = {};
-  if (opts.organizationId) where.organizationId = opts.organizationId;
+  const where: Prisma.MemberWhereInput = {
+    organizationId: opts.organizationId ?? "",
+  };
   if (opts.status) where.memberStatus = opts.status;
   if (opts.search) {
     where.OR = [
@@ -79,16 +73,19 @@ export async function listMembers(opts: {
   return { items, total };
 }
 
-export async function getMember(id: string) {
-  const member = await prisma.member.findUnique({ where: { id } });
+/** A member of another organisation is reported as not found. */
+export async function getMember(organizationId: string, id: string) {
+  const member = await prisma.member.findFirst({
+    where: { id, organizationId },
+  });
   if (!member) throw new NotFoundError("Member");
   return member;
 }
 
 export async function createMember(
   data: MemberCreateInput,
-  createdBy?: string,
-  organizationId?: string,
+  createdBy: string,
+  organizationId: string,
 ) {
   return prisma.member.create({
     data: {
@@ -104,10 +101,11 @@ export async function createMember(
 }
 
 export async function updateMember(
+  organizationId: string,
   id: string,
   data: Partial<MemberCreateInput>,
 ) {
-  await getMember(id); // throws if not found
+  await getMember(organizationId, id); // throws if not found
   return prisma.member.update({
     where: { id },
     data: {
@@ -120,41 +118,15 @@ export async function updateMember(
   });
 }
 
-export async function deleteMember(id: string) {
-  await getMember(id);
+export async function deleteMember(organizationId: string, id: string) {
+  await getMember(organizationId, id);
   return prisma.member.delete({ where: { id } });
-}
-
-export async function searchMembers(payload: MemberSearchInput) {
-  const page = payload.page ?? 1;
-  const limit = payload.limit ?? 20;
-
-  const where: Prisma.MemberWhereInput = {};
-  if (payload.status) where.memberStatus = payload.status;
-  if (payload.query) {
-    where.OR = [
-      { firstName: { contains: payload.query, mode: "insensitive" } },
-      { lastName: { contains: payload.query, mode: "insensitive" } },
-      { email: { contains: payload.query, mode: "insensitive" } },
-    ];
-  }
-
-  const [items, total] = await prisma.$transaction([
-    prisma.member.findMany({
-      where,
-      ...toPrismaPage(page, limit),
-      orderBy: { createdAt: "desc" },
-    }),
-    prisma.member.count({ where }),
-  ]);
-
-  return { items, total };
 }
 
 // ─── Notes ───────────────────────────────────────────────────────────────────
 
-export async function listNotes(memberId: string) {
-  await getMember(memberId);
+export async function listNotes(organizationId: string, memberId: string) {
+  await getMember(organizationId, memberId);
   return prisma.memberNote.findMany({
     where: { memberId },
     orderBy: { createdAt: "desc" },
@@ -162,28 +134,21 @@ export async function listNotes(memberId: string) {
 }
 
 export async function addNote(
+  organizationId: string,
   memberId: string,
   note: string,
-  noteType?: string,
-  isPrivate?: boolean,
-  createdBy?: string,
+  createdBy: string,
 ) {
-  await getMember(memberId);
+  await getMember(organizationId, memberId);
   return prisma.memberNote.create({
-    data: {
-      memberId,
-      note,
-      noteType,
-      isPrivate: isPrivate ?? false,
-      createdBy,
-    },
+    data: { memberId, note, createdBy },
   });
 }
 
 // ─── Activities ───────────────────────────────────────────────────────────────
 
-export async function listActivities(memberId: string) {
-  await getMember(memberId);
+export async function listActivities(organizationId: string, memberId: string) {
+  await getMember(organizationId, memberId);
   return prisma.memberActivity.findMany({
     where: { memberId },
     orderBy: { createdAt: "desc" },
@@ -191,6 +156,7 @@ export async function listActivities(memberId: string) {
 }
 
 export async function logActivity(
+  organizationId: string,
   memberId: string,
   activityType: string,
   opts?: {
@@ -200,6 +166,7 @@ export async function logActivity(
     createdBy?: string;
   },
 ) {
+  await getMember(organizationId, memberId);
   return prisma.memberActivity.create({
     data: {
       memberId,

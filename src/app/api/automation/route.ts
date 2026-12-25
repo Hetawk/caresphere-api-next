@@ -84,14 +84,19 @@ function toUiRule(rule: {
 }
 
 export const GET = withErrorHandling(async (req: NextRequest) => {
-  await getRequestUser(req);
+  const user = await getRequestUser(req);
   const sp = req.nextUrl.searchParams;
   const { page, limit } = parsePaginationParams(sp);
   const isActiveParam = sp.get("isActive");
   const isActive =
     isActiveParam !== null ? isActiveParam === "true" : undefined;
 
-  const { items, total } = await listRules({ page, limit, isActive });
+  const { items, total } = await listRules({
+    page,
+    limit,
+    isActive,
+    createdBy: user.id,
+  });
   return successResponse(items.map(toUiRule), {
     metadata: paginationMeta(total, page, limit),
   });

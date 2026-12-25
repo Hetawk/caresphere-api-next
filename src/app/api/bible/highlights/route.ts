@@ -38,6 +38,12 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
   const currentUser = await getRequestUser(req);
   const data = validate(createSchema, await req.json());
 
-  const highlight = await createHighlight(currentUser.id, data);
+  const highlight = await createHighlight(currentUser.id, {
+    ...data,
+    // Only the caller's own organisation can be attached.
+    organizationId: data.organizationId
+      ? (currentUser.organizationId ?? undefined)
+      : undefined,
+  });
   return successResponse(highlight);
 });

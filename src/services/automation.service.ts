@@ -14,8 +14,9 @@ export async function listRules(opts: {
   page: number;
   limit: number;
   isActive?: boolean;
+  createdBy: string;
 }) {
-  const where: Prisma.AutomationRuleWhereInput = {};
+  const where: Prisma.AutomationRuleWhereInput = { createdBy: opts.createdBy };
   if (opts.isActive !== undefined) where.isActive = opts.isActive;
 
   const [items, total] = await prisma.$transaction([
@@ -30,8 +31,11 @@ export async function listRules(opts: {
   return { items, total };
 }
 
-export async function getRule(id: string) {
-  const rule = await prisma.automationRule.findUnique({ where: { id } });
+/** Rules carry no organisation, so only their creator may reach them. */
+export async function getRule(userId: string, id: string) {
+  const rule = await prisma.automationRule.findFirst({
+    where: { id, createdBy: userId },
+  });
   if (!rule) throw new NotFoundError("Automation rule");
   return rule;
 }
@@ -60,6 +64,7 @@ export async function createRule(
 }
 
 export async function updateRule(
+  userId: string,
   id: string,
   data: {
     name?: string;
@@ -72,7 +77,7 @@ export async function updateRule(
     isActive?: boolean;
   },
 ) {
-  await getRule(id);
+  await getRule(userId, id);
   return prisma.automationRule.update({
     where: { id },
     data: {
@@ -84,16 +89,17 @@ export async function updateRule(
   });
 }
 
-export async function deleteRule(id: string) {
-  await getRule(id);
+export async function deleteRule(userId: string, id: string) {
+  await getRule(userId, id);
   return prisma.automationRule.delete({ where: { id } });
 }
 
 export async function executeRule(
+  userId: string,
   id: string,
   triggerData?: Record<string, unknown>,
 ) {
-  const rule = await getRule(id);
+  const rule = await getRule(userId, id);
   if (!rule.isActive) {
     throw new Error("Cannot execute an inactive automation rule");
   }
@@ -165,9 +171,16 @@ export async function executeRule(
   });
 }
 
-export async function listLogs(opts: { ruleId?: string; limit: number }) {
+export async function listLogs(opts: {
+  userId: string;
+  ruleId?: string;
+  limit: number;
+}) {
   return prisma.automationLog.findMany({
-    where: opts.ruleId ? { ruleId: opts.ruleId } : {},
+    where: {
+      rule: { createdBy: opts.userId },
+      ...(opts.ruleId ? { ruleId: opts.ruleId } : {}),
+    },
     orderBy: { createdAt: "desc" },
     take: opts.limit,
   });

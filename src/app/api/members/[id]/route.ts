@@ -3,7 +3,7 @@ import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
 import { validate } from "@/lib/validate";
-import { getRequestUser } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import {
   getMember,
   updateMember,
@@ -35,9 +35,10 @@ const updateSchema = z.object({
 type RouteParams = { params: Promise<{ id: string }> };
 
 export const GET = withErrorHandling(
-  async (_req: NextRequest, ctx: RouteParams) => {
+  async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    const member = await getMember(id);
+    const { organizationId } = await requireOrgUser(req);
+    const member = await getMember(organizationId, id);
     return successResponse(member);
   },
 );
@@ -45,10 +46,10 @@ export const GET = withErrorHandling(
 export const PUT = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
+    const { organizationId } = await requireOrgUser(req);
     const body = validate(updateSchema, await req.json());
 
-    const member = await updateMember(id, body);
+    const member = await updateMember(organizationId, id, body);
     return successResponse(member);
   },
 );
@@ -56,8 +57,8 @@ export const PUT = withErrorHandling(
 export const DELETE = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
-    await deleteMember(id);
+    const { organizationId } = await requireOrgUser(req);
+    await deleteMember(organizationId, id);
     return successResponse({ message: "Member deleted" });
   },
 );

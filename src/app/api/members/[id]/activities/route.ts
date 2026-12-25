@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
-import { getRequestUser } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import { listActivities, logActivity } from "@/services/member.service";
 import { validate } from "@/lib/validate";
 
@@ -15,9 +15,10 @@ const createSchema = z.object({
 type RouteParams = { params: Promise<{ id: string }> };
 
 export const GET = withErrorHandling(
-  async (_req: NextRequest, ctx: RouteParams) => {
+  async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    const activities = await listActivities(id);
+    const { organizationId } = await requireOrgUser(req);
+    const activities = await listActivities(organizationId, id);
     return successResponse(activities);
   },
 );
@@ -25,14 +26,19 @@ export const GET = withErrorHandling(
 export const POST = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    const currentUser = await getRequestUser(req);
+    const currentUser = await requireOrgUser(req);
     const data = validate(createSchema, await req.json());
 
-    const activity = await logActivity(id, data.activityType, {
+    const activity = await logActivity(
+      currentUser.organizationId,
+      id,
+      data.activityType,
+      {
       description: data.description,
       metadata: data.metadata as Record<string, unknown> | undefined,
-      performedBy: currentUser.id,
-    });
+        performedBy: currentUser.id,
+      },
+    );
     return successResponse(activity, { status: 201 });
   },
 );

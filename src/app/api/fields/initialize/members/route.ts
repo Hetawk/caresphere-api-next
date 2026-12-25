@@ -1,15 +1,14 @@
 /**
  * POST /api/fields/initialize/members
  * Seeds default field configurations for the MEMBER entity type in the
- * current user's organization.  Safe to call multiple times — skips
+ * current user's active organization.  Safe to call multiple times — skips
  * fields that already exist (idempotent).
  */
 import { NextRequest } from "next/server";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
-import { getRequestUser } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import { prisma } from "@/lib/prisma";
-import { NotFoundError } from "@/lib/errors";
 import { EntityType, FieldType } from "@prisma/client";
 
 const DEFAULT_MEMBER_FIELDS: Array<{
@@ -105,16 +104,7 @@ const DEFAULT_MEMBER_FIELDS: Array<{
 ];
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const currentUser = await getRequestUser(req);
-
-  // Resolve the org for this user
-  const membership = await prisma.organizationUser.findFirst({
-    where: { userId: currentUser.id },
-    select: { organizationId: true },
-  });
-
-  const organizationId = membership?.organizationId;
-  if (!organizationId) throw new NotFoundError("Organization");
+  const { organizationId } = await requireOrgUser(req);
 
   let created = 0;
   let skipped = 0;

@@ -12,18 +12,27 @@
 import { prisma } from "@/lib/prisma";
 import { EntityType, FieldType } from "@prisma/client";
 import { NotFoundError, ConflictError } from "@/lib/errors";
+import { getMember } from "@/services/member.service";
 
 // ---- Configurations -------------------------------------------------------
 
-export async function listFieldConfigurations(entityType?: EntityType) {
+export async function listFieldConfigurations(
+  organizationId: string,
+  entityType?: EntityType,
+) {
   return prisma.fieldConfiguration.findMany({
-    where: entityType ? { entityType } : {},
+    where: { organizationId, ...(entityType ? { entityType } : {}) },
     orderBy: [{ entityType: "asc" }, { displayOrder: "asc" }],
   });
 }
 
-export async function getFieldConfiguration(id: string) {
-  const cfg = await prisma.fieldConfiguration.findUnique({ where: { id } });
+export async function getFieldConfiguration(
+  organizationId: string,
+  id: string,
+) {
+  const cfg = await prisma.fieldConfiguration.findFirst({
+    where: { id, organizationId },
+  });
   if (!cfg) throw new NotFoundError("Field configuration");
   return cfg;
 }
@@ -60,6 +69,7 @@ export async function createFieldConfiguration(data: {
 }
 
 export async function updateFieldConfiguration(
+  organizationId: string,
   id: string,
   data: {
     fieldLabel?: string;
@@ -73,7 +83,7 @@ export async function updateFieldConfiguration(
     isSearchable?: boolean;
   },
 ) {
-  await getFieldConfiguration(id);
+  await getFieldConfiguration(organizationId, id);
   const { options, ...rest } = data;
   return prisma.fieldConfiguration.update({
     where: { id },
@@ -81,24 +91,44 @@ export async function updateFieldConfiguration(
   });
 }
 
-export async function deleteFieldConfiguration(id: string) {
-  await getFieldConfiguration(id);
+export async function deleteFieldConfiguration(
+  organizationId: string,
+  id: string,
+) {
+  await getFieldConfiguration(organizationId, id);
   return prisma.fieldConfiguration.delete({ where: { id } });
 }
 
 // ---- Entity field values --------------------------------------------------
 
-export async function getEntityFields(
+/** Member ids must belong to the organisation. */
+async function assertOrgEntity(
+  organizationId: string,
   entityType: EntityType,
   entityId: string,
 ) {
+  if (entityType === EntityType.MEMBER) {
+    await getMember(organizationId, entityId);
+  }
+}
+
+export async function getEntityFields(
+  organizationId: string,
+  entityType: EntityType,
+  entityId: string,
+) {
+  await assertOrgEntity(organizationId, entityType, entityId);
   const configs = await prisma.fieldConfiguration.findMany({
-    where: { entityType, isVisible: true },
+    where: { organizationId, entityType, isVisible: true },
     orderBy: { displayOrder: "asc" },
   });
 
   const values = await prisma.fieldValue.findMany({
-    where: { entityType, entityId },
+    where: {
+      entityType,
+      entityId,
+      fieldConfigurationId: { in: configs.map((c) => c.id) },
+    },
   });
 
   const valueMap = Object.fromEntries(
@@ -117,10 +147,18 @@ export async function getEntityFields(
 }
 
 export async function updateEntityFieldValues(
+  organizationId: string,
   entityType: EntityType,
   entityId: string,
   fields: Record<string, string | null>,
 ) {
+  await assertOrgEntity(organizationId, entityType, entityId);
+  const ids = Object.keys(fields);
+  const owned = await prisma.fieldConfiguration.count({
+    where: { id: { in: ids }, organizationId, entityType },
+  });
+  if (owned !== ids.length) throw new NotFoundError("Field configuration");
+
   const ops = Object.entries(fields).map(([fieldConfigurationId, value]) =>
     prisma.fieldValue.upsert({
       where: {

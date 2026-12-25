@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
 import { ValidationError } from "@/lib/errors";
-import { requireRoles } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import { createMember } from "@/services/member.service";
-import { getUserOrganization } from "@/services/organization.service";
 import { UserRole, MemberStatus } from "@prisma/client";
 
 interface ImportRow {
@@ -37,8 +36,11 @@ function parseCSV(text: string): ImportRow[] {
 }
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const currentUser = await requireRoles(req, UserRole.SUPER_ADMIN, UserRole.ADMIN);
-  const org = await getUserOrganization(currentUser.id);
+  const currentUser = await requireOrgUser(
+    req,
+    UserRole.SUPER_ADMIN,
+    UserRole.ADMIN,
+  );
 
   const formData = await req.formData();
   const file = formData.get("file") as File | null;
@@ -92,7 +94,8 @@ export const POST = withErrorHandling(async (req: NextRequest) => {
           tags,
           memberStatus: MemberStatus.ACTIVE,
         },
-        org?.id
+        currentUser.id,
+        currentUser.organizationId,
       );
 
       imported.push({

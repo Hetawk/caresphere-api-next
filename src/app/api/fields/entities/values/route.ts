@@ -3,7 +3,7 @@ import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
 import { validate } from "@/lib/validate";
-import { getRequestUser } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import { updateEntityFieldValues } from "@/services/field-config.service";
 import { EntityType } from "@prisma/client";
 
@@ -15,8 +15,13 @@ const schema = z.object({
 
 /** POST /api/fields/entities/values — Bulk-upsert field values for an entity */
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  await getRequestUser(req);
+  const { organizationId } = await requireOrgUser(req);
   const { entityType, entityId, values } = validate(schema, await req.json());
-  const results = await updateEntityFieldValues(entityType, entityId, values);
+  const results = await updateEntityFieldValues(
+    organizationId,
+    entityType,
+    entityId,
+    values,
+  );
   return successResponse(results);
 });

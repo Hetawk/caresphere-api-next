@@ -7,7 +7,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { withErrorHandling } from "@/lib/handler";
 import { successResponse } from "@/lib/responses";
-import { getRequestUser } from "@/lib/request";
+import { requireOrgUser } from "@/lib/request";
 import { createMessage, sendMessage } from "@/services/message.service";
 import { MessageType } from "@prisma/client";
 import { validate } from "@/lib/validate";
@@ -27,14 +27,17 @@ const schema = z.object({
 });
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
-  const currentUser = await getRequestUser(req);
+  const currentUser = await requireOrgUser(req);
   const data = validate(schema, await req.json());
 
   // Step 1: create the message
-  const message = await createMessage(data, currentUser.id);
+  const message = await createMessage(
+    { ...data, organizationId: currentUser.organizationId },
+    currentUser.id,
+  );
 
   // Step 2: immediately send it
-  const sent = await sendMessage(message.id);
+  const sent = await sendMessage(currentUser.id, message.id);
 
   return successResponse(sent, { status: 201 });
 });

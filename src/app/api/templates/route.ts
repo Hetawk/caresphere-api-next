@@ -6,7 +6,8 @@ import { validate } from "@/lib/validate";
 import { getRequestUser } from "@/lib/request";
 import { parsePaginationParams, paginationMeta } from "@/lib/pagination";
 import { listTemplates, createTemplate } from "@/services/template.service";
-import { TemplateType } from "@prisma/client";
+import { TemplateType, UserRole } from "@prisma/client";
+import { AuthorizationError } from "@/lib/errors";
 
 const createSchema = z.object({
   name: z.string().min(1),
@@ -41,6 +42,13 @@ export const GET = withErrorHandling(async (req: NextRequest) => {
 
 export const POST = withErrorHandling(async (req: NextRequest) => {
   const currentUser = await getRequestUser(req);
+  // Without an organisation the template would be a system one, seen by all.
+  if (
+    !currentUser.organizationId &&
+    currentUser.role !== UserRole.KINGDOM_SUPER_ADMIN
+  ) {
+    throw new AuthorizationError("You are not part of an organisation.");
+  }
   const body = validate(createSchema, await req.json());
   const template = await createTemplate(
     body,

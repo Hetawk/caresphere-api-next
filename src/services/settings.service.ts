@@ -52,7 +52,7 @@ export async function createOrUpdateSenderSetting(
     senderName?: string;
     senderEmail?: string;
     senderPhone?: string;
-    organizationId?: string;
+    organizationId?: string | null;
   },
 ) {
   const where = buildWhere(scope, referenceId);

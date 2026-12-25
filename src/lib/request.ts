@@ -55,6 +55,20 @@ export async function requireRoles(req: NextRequest, ...roles: UserRole[]) {
 }
 
 /**
+ * Require a signed-in user with an active organisation (and, when roles are
+ * given, one of those roles). Org data must be filtered by the returned id.
+ */
+export async function requireOrgUser(req: NextRequest, ...roles: UserRole[]) {
+  const user = roles.length
+    ? await requireRoles(req, ...roles)
+    : await getRequestUser(req);
+  if (!user.organizationId) {
+    throw new AuthorizationError("You are not part of an organisation.");
+  }
+  return { ...user, organizationId: user.organizationId };
+}
+
+/**
  * Require the caller to be the KINGDOM_SUPER_ADMIN.
  * Use this for platform-level routes that should never be accessible to
  * regular org admins.

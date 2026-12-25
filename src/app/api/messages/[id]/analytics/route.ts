@@ -9,8 +9,8 @@ type RouteParams = { params: Promise<{ id: string }> };
 export const GET = withErrorHandling(
   async (req: NextRequest, ctx: RouteParams) => {
     const { id } = await ctx.params;
-    await getRequestUser(req);
-    const analytics = await getMessageAnalytics(id);
+    const user = await getRequestUser(req);
+    const analytics = await getMessageAnalytics(user.id, id);
     return successResponse(analytics);
   },
 );

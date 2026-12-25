@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import { MessageStatus, MessageType, Prisma } from "@prisma/client";
 import { toPrismaPage } from "@/lib/pagination";
+import { getTemplate } from "@/services/template.service";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -27,7 +28,7 @@ export interface MessageCreateInput {
   recipientEmails?: string[];
   /** Bulk-select members by status group */
   recipientGroup?: RecipientGroup;
-  /** Org scope for bulk recipient resolution */
+  /** Org scope for recipients, template and sender profile */
   organizationId?: string;
   /** Human-readable channel label stored in metadata */
   channelLabel?: string;
@@ -40,12 +41,12 @@ export async function listMessages(opts: {
   limit: number;
   status?: MessageStatus;
   type?: MessageType;
-  createdBy?: string;
+  createdBy: string;
 }) {
   const where: Prisma.MessageWhereInput = {};
   if (opts.status) where.status = opts.status;
   if (opts.type) where.messageType = opts.type;
-  if (opts.createdBy) where.createdBy = opts.createdBy;
+  where.createdBy = opts.createdBy;
 
   const [items, total] = await prisma.$transaction([
     prisma.message.findMany({
@@ -59,9 +60,10 @@ export async function listMessages(opts: {
   return { items, total };
 }
 
-export async function getMessage(id: string) {
-  const msg = await prisma.message.findUnique({
-    where: { id },
+/** Messages carry no organisation, so only their creator may reach them. */
+export async function getMessage(userId: string, id: string) {
+  const msg = await prisma.message.findFirst({
+    where: { id, createdBy: userId },
     include: {
       template: true,
       senderProfile: true,
@@ -84,10 +86,23 @@ export async function getMessage(id: string) {
   return msg;
 }
 
+/** The template and sender profile must be usable by the organisation. */
+async function assertOrgReferences(
+  organizationId: string,
+  data: { templateId?: string; senderProfileId?: string },
+) {
+  if (data.templateId) await getTemplate(data.templateId, organizationId);
+  if (data.senderProfileId) {
+    await getSenderProfile(organizationId, data.senderProfileId);
+  }
+}
+
 export async function createMessage(
-  data: MessageCreateInput,
+  data: MessageCreateInput & { organizationId: string },
   createdBy: string,
 ) {
+  await assertOrgReferences(data.organizationId, data);
+
   const {
     recipientMemberIds,
     recipientEmails,
@@ -125,14 +140,12 @@ export async function createMessage(
 
   if (recipientMemberIds?.length) {
     members = await prisma.member.findMany({
-      where: { id: { in: recipientMemberIds } },
+      where: { id: { in: recipientMemberIds }, organizationId },
       select: { id: true, email: true, phone: true, whatsappNumber: true },
     });
   } else if (recipientGroup) {
     // Bulk-select members by group
-    const where: Record<string, unknown> = organizationId
-      ? { organizationId }
-      : {};
+    const where: Record<string, unknown> = { organizationId };
     if (recipientGroup !== "ALL") {
       where.memberStatus = recipientGroup;
     }
@@ -194,10 +207,12 @@ export async function createMessage(
 }
 
 export async function updateMessage(
+  actor: { id: string; organizationId: string },
   id: string,
   data: Partial<MessageCreateInput>,
 ) {
-  const msg = await getMessage(id);
+  const msg = await getMessage(actor.id, id);
+  await assertOrgReferences(actor.organizationId, data);
   if (msg.status === MessageStatus.SENT) {
     throw new ValidationError({ status: "Cannot edit a sent message" });
   }
@@ -206,11 +221,12 @@ export async function updateMessage(
     recipientMemberIds,
     recipientEmails,
     recipientGroup,
-    organizationId,
+    organizationId: _ignored,
     channelLabel,
     senderWhatsapp,
     ...rest
   } = data;
+  const { organizationId } = actor;
 
   const updated = await prisma.message.update({
     where: { id },
@@ -245,13 +261,11 @@ export async function updateMessage(
 
     if (recipientMemberIds?.length) {
       members = await prisma.member.findMany({
-        where: { id: { in: recipientMemberIds } },
+        where: { id: { in: recipientMemberIds }, organizationId },
         select: { id: true, email: true, phone: true, whatsappNumber: true },
       });
     } else if (recipientGroup) {
-      const where: Record<string, unknown> = organizationId
-        ? { organizationId }
-        : {};
+      const where: Record<string, unknown> = { organizationId };
       if (recipientGroup !== "ALL") {
         where.memberStatus = recipientGroup;
       }
@@ -313,13 +327,13 @@ export async function updateMessage(
   return prisma.message.findUniqueOrThrow({ where: { id } });
 }
 
-export async function deleteMessage(id: string) {
-  await getMessage(id);
+export async function deleteMessage(userId: string, id: string) {
+  await getMessage(userId, id);
   return prisma.message.delete({ where: { id } });
 }
 
-export async function sendMessage(id: string) {
-  const msg = await getMessage(id);
+export async function sendMessage(userId: string, id: string) {
+  const msg = await getMessage(userId, id);
   if (msg.status === MessageStatus.SENT) {
     throw new ValidationError({ status: "Message already sent" });
   }
@@ -356,8 +370,8 @@ export async function sendScheduledMessages(): Promise<number> {
   return due.length;
 }
 
-export async function getMessageAnalytics(id: string) {
-  const msg = await getMessage(id);
+export async function getMessageAnalytics(userId: string, id: string) {
+  const msg = await getMessage(userId, id);
   return {
     messageId: msg.id,
     title: msg.title,
@@ -375,17 +389,25 @@ export async function getMessageAnalytics(id: string) {
 
 // ─── Sender Profiles ──────────────────────────────────────────────────────────
 
-export async function listSenderProfiles(organizationId?: string) {
+export async function listSenderProfiles(organizationId: string | null) {
   return prisma.messageSenderProfile.findMany({
-    where: organizationId ? { organizationId } : {},
+    where: { organizationId: organizationId ?? "" },
     orderBy: { createdAt: "desc" },
   });
+}
+
+export async function getSenderProfile(organizationId: string, id: string) {
+  const profile = await prisma.messageSenderProfile.findFirst({
+    where: { id, organizationId },
+  });
+  if (!profile) throw new NotFoundError("Sender profile");
+  return profile;
 }
 
 export async function createSenderProfile(
   data: { name: string; email?: string; phone?: string; isDefault?: boolean },
   createdBy: string,
-  organizationId?: string,
+  organizationId: string,
 ) {
   return prisma.messageSenderProfile.create({
     data: { ...data, createdBy, organizationId },
@@ -393,20 +415,15 @@ export async function createSenderProfile(
 }
 
 export async function updateSenderProfile(
+  organizationId: string,
   id: string,
   data: { name?: string; email?: string; phone?: string; isDefault?: boolean },
 ) {
-  const profile = await prisma.messageSenderProfile.findUnique({
-    where: { id },
-  });
-  if (!profile) throw new NotFoundError("Sender profile");
+  await getSenderProfile(organizationId, id);
   return prisma.messageSenderProfile.update({ where: { id }, data });
 }
 
-export async function deleteSenderProfile(id: string) {
-  const profile = await prisma.messageSenderProfile.findUnique({
-    where: { id },
-  });
-  if (!profile) throw new NotFoundError("Sender profile");
+export async function deleteSenderProfile(organizationId: string, id: string) {
+  await getSenderProfile(organizationId, id);
   return prisma.messageSenderProfile.delete({ where: { id } });
 }
